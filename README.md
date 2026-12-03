@@ -1,5 +1,28 @@
 # Delivery-Robot — Campus Autonomous Delivery Robot (CDR-01)
 
+## Competition mission view
+
+Run `python3 scripts/serve_dashboard.py` and open
+[Competition view](http://127.0.0.1:8765/?view=competition). The warehouse opens
+with a low tracking camera. Switch Scene to Campus and choose a destination or
+failure scenario. The same differential-drive robot executes acceleration-limited
+straight legs and in-place turns, visibly stops for authorized parcel handover,
+and returns to the depot. The battery figure is still a model estimate.
+
+With Gazebo Harmonic installed, record the separate 3D driving experiment:
+
+```bash
+python3 scripts/record_competition_gazebo.py warehouse
+python3 scripts/record_competition_gazebo.py campus
+```
+
+Select **Replay Gazebo recording** for the selected world. The captured
+position is the simulator's world pose, independently compared with wheel
+odometry. The experiment uses scripted speed commands on level ground and
+checks straight travel, turning, clearance to mapped fixtures, and actual
+motion after stopping. It does not run the campus mission planner or handover
+in Gazebo. The headless GitHub Actions job saves both recordings as artifacts.
+
 ## Native Lichtblick platform (development branch)
 
 The actual MPL-2.0 Lichtblick React engine is included as ordinary source files in

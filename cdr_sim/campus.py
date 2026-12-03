@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from heapq import heappop, heappush
-from math import hypot, isfinite, sqrt
+from math import atan2, cos, hypot, isfinite, pi, remainder, sin, sqrt
 from pathlib import Path
 from functools import lru_cache
 import json
@@ -291,6 +291,38 @@ def path_length(route: list[Point]) -> float:
 
 
 @dataclass(frozen=True)
+class RestToRest:
+    """Exact trapezoidal profile, triangular when the leg is too short to cruise."""
+    distance: float
+    limit: float
+    acceleration: float
+
+    @property
+    def peak(self) -> float:
+        return min(self.limit, sqrt(self.distance * self.acceleration))
+
+    @property
+    def ramp_s(self) -> float:
+        return self.peak / self.acceleration
+
+    @property
+    def duration_s(self) -> float:
+        return self.ramp_s + self.distance / self.peak
+
+    def sample(self, elapsed: float) -> tuple[float, float]:
+        remaining = self.duration_s - elapsed
+        if remaining <= 1e-9:
+            return self.distance, 0.0
+        if remaining < self.ramp_s:
+            speed = self.acceleration * remaining
+            return self.distance - speed * remaining / 2, speed
+        if elapsed < self.ramp_s:
+            speed = self.acceleration * elapsed
+            return speed * elapsed / 2, speed
+        return self.peak * (elapsed - self.ramp_s / 2), self.peak
+
+
+@dataclass(frozen=True)
 class ReplayOptions:
     seed: int = 0
     destination: str = "library"
@@ -338,6 +370,13 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
     position = home
     time_s = 0.0
     velocity = 0.0
+    yaw = yaw_rate = 0.0
+    wheel_travel = [0.0, 0.0]
+    motion = None
+    motion_start = 0.0
+    swept_safe = True
+    stop_request = None
+    pending_closure = frozenset()
     distance = 0.0
     energy = 0.0
     replans = 0
@@ -347,7 +386,6 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
     phase = "VALIDATING"
     status = "RUNNING"
     reason = None
-    collision = False
     injected = False
     route: list[Point] = []
     planned_routes: list[dict] = []
@@ -358,13 +396,36 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
     def event(name: str, description: str) -> None:
         events.append({"time_s": round(time_s, 2), "state": name, "detail": description})
 
-    def frame(force: bool = False) -> None:
-        if force or not frames or time_s-frames[-1]["time_s"] >= 0.79:
-            frames.append({"time_s": round(time_s, 2), "x_m": round(position[0], 3),
-                           "y_m": round(position[1], 3), "speed_mps": round(velocity, 3),
-                           "soc": round(soc(), 6), "energy_estimated_wh": round(energy, 4),
-                           "distance_m": round(distance, 3),
-                           "phase": phase})
+    def frame() -> None:
+        sample = {"time_s": round(time_s, 9), "x_m": round(position[0], 6),
+                  "y_m": round(position[1], 6), "speed_mps": round(velocity, 6),
+                  "yaw_rad": round(remainder(yaw, 2*pi), 7),
+                  "yaw_rate_radps": round(yaw_rate, 7),
+                  "wheel_angle_rad": [round(angle, 6) for angle in wheel_travel],
+                  "soc": round(soc(), 6), "energy_estimated_wh": round(energy, 4),
+                  "distance_m": round(distance, 3), "phase": phase}
+        if frames and frames[-1]["time_s"] == sample["time_s"]:
+            frames[-1] = sample
+        else:
+            frames.append(sample)
+
+    # Clearances use the conservative planner radius; keep the full swept check
+    # for scripted braking legs as well as waypoint travel.
+    def advance(dt: float, point: Point, speed: float,
+                heading: float, turn_rate: float) -> None:
+        nonlocal time_s, position, velocity, yaw, yaw_rate, distance, energy, swept_safe
+        step = hypot(point[0] - position[0], point[1] - position[1])
+        if step > 1e-9:
+            swept_safe = swept_safe and world.segment_safe(position, point)
+        yaw_step = heading - yaw
+        # Track and radius match the SDF drive wheel geometry.
+        for index, side in enumerate((-1, 1)):
+            wheel_travel[index] += (step + side * 0.19 * yaw_step) / 0.12
+        position, velocity, yaw, yaw_rate = point, speed, heading, turn_rate
+        distance += step
+        time_s += dt
+        energy += step * options.drive_wh_per_m + options.base_power_w * dt / 3600
+        frame()
 
     def plan(destination: Point) -> list[Point]:
         candidate = astar(world, position, destination, closure)
@@ -379,7 +440,7 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
         return soc()*options.battery_wh - estimate >= options.reserve_soc*options.battery_wh
 
     event("VALIDATING", "Checking route and modeled battery reserve")
-    frame(True)
+    frame()
     try:
         outward = plan(goal)
         backward = astar(world, goal, home)
@@ -399,55 +460,74 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
         while time_s < options.max_duration_s:
             # Synthetic sensors reveal new information at this point. Scripted fault
             # injection is NOT a substitute for a real proximity or freshness monitor.
-            if not injected and distance >= 4.0:
-                if options.scenario in ("estop", "sensor_dropout"):
-                    phase = "PAUSED_SAFE"
-                    status = "PAUSED_SAFE"
-                    reason = ("ESTOP_LATCHED" if options.scenario == "estop"
-                              else "SENSOR_STALE")
-                    velocity = 0.0
-                    event(phase, reason + ": no further movement permitted")
-                    break
-                if options.scenario == "construction":
-                    # Construction geometry becomes part of *known* occupancy only now.
-                    # Place it further down the current planned route, not under robot.
+            if not injected and distance >= 4.0 and options.scenario != "clear":
+                injected = True
+                stop_request = {"estop": "ESTOP_LATCHED", "sensor_dropout": "SENSOR_STALE",
+                                "construction": "REPLANNING"}[options.scenario]
+                if stop_request == "REPLANNING":
                     ahead = route[min(len(route)-2, max(1, len(route)//2))]
                     if hypot(ahead[0]-position[0], ahead[1]-position[1]) < 2.0:
                         ahead = (min(world.width-2, position[0]+3.0), position[1])
-                    closure = world.disk_cells(ahead, 0.95+rng.uniform(0.0, 0.15))
-                    injected = True
-                    velocity = 0.0
-                    event("REPLANNING", "Simulated construction blockage detected by sensor")
-                    try:
-                        route = plan(goal if phase == "OUTBOUND" else home)
-                        replans += 1
-                    except NoRoute:
-                        status, reason, phase = "PAUSED_SAFE", "ROUTE_BLOCKED", "PAUSED_SAFE"
-                        event(phase, reason)
-                        break
-                    try:
-                        return_length = (path_length(astar(world, goal, home, closure))
-                                         if phase == "OUTBOUND" else 0.0)
-                    except NoRoute:
-                        status, reason, phase = "PAUSED_SAFE", "RETURN_ROUTE_BLOCKED", "PAUSED_SAFE"
-                        event(phase, reason)
-                        break
-                    if not enough_energy(path_length(route) + return_length):
-                        status, reason, phase = "PAUSED_SAFE", "LOW_BATTERY_RESERVE", "PAUSED_SAFE"
-                        event(phase, reason)
-                        break
-                    event(phase, "New safe route selected")
+                    pending_closure = world.disk_cells(ahead, 0.95+rng.uniform(0.0, 0.15))
+                event("BRAKING", stop_request)
+            dt = min(options.dt_s, options.max_duration_s - time_s)
+            if stop_request:
+                if velocity > 1e-9 or abs(yaw_rate) > 1e-9:
+                    if velocity > 1e-9:
+                        dt = min(dt, velocity/options.accel_mps2)
+                        speed = max(0.0, velocity-options.accel_mps2*dt)
+                        travel = (velocity+speed)*dt/2
+                        point = (position[0]+travel*cos(yaw), position[1]+travel*sin(yaw))
+                        advance(dt, point, speed, yaw, 0.0)
+                    else:
+                        dt = min(dt, abs(yaw_rate))
+                        rate = yaw_rate - (dt if yaw_rate > 0 else -dt)
+                        advance(dt, position, 0.0, yaw+(yaw_rate+rate)*dt/2, rate)
+                    continue
+                if stop_request != "REPLANNING":
+                    status, reason, phase = "PAUSED_SAFE", stop_request, "PAUSED_SAFE"
+                    event(phase, reason)
+                    break
+                closure = pending_closure
+                stop_request = None
+                motion = None
+                event("REPLANNING", "Scripted construction blockage revealed after braking")
+                try:
+                    route = plan(goal if phase == "OUTBOUND" else home)
+                    replans += 1
+                except NoRoute:
+                    status, reason, phase = "PAUSED_SAFE", "ROUTE_BLOCKED", "PAUSED_SAFE"
+                    event(phase, reason)
+                    break
+                try:
+                    return_length = (path_length(astar(world, goal, home, closure))
+                                     if phase == "OUTBOUND" else 0.0)
+                except NoRoute:
+                    status, reason, phase = "PAUSED_SAFE", "RETURN_ROUTE_BLOCKED", "PAUSED_SAFE"
+                    event(phase, reason)
+                    break
+                if not enough_energy(path_length(route) + return_length):
+                    status, reason, phase = "PAUSED_SAFE", "LOW_BATTERY_RESERVE", "PAUSED_SAFE"
+                    event(phase, reason)
+                    break
+                event(phase, "New route selected")
+
             destination = goal if phase == "OUTBOUND" else home
-            if hypot(position[0]-destination[0], position[1]-destination[1]) <= 0.10:
-                velocity = 0.0
+            if motion is None and hypot(position[0]-destination[0], position[1]-destination[1]) <= 1e-7:
                 if phase == "OUTBOUND":
                     phase = "AWAITING_HANDOVER"
                     event(phase, "Arrived with synthetic locked cargo")
                     if not options.authorized_handover:
                         status, reason = "AWAITING_HANDOVER", "AUTHORIZATION_REQUIRED"
                         break
-                    phase = "DELIVERED"
-                    event(phase, "Authorized synthetic recipient removed cargo")
+                    phase = "HANDOVER_OPEN"
+                    event(phase, "Authorized synthetic handover; drive held at zero")
+                    frame()
+                    hold = min(3.0, options.max_duration_s - time_s)
+                    advance(hold, position, 0.0, yaw, 0.0)
+                    if hold < 3.0:
+                        continue
+                    event("DELIVERED", "Authorized synthetic recipient removed cargo")
                     phase = "RETURNING"
                     event(phase, "Returning empty compartment to depot")
                     try:
@@ -457,51 +537,46 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
                         event(phase, reason)
                         break
                     continue
-                phase = "DOCKED"
-                status = "COMPLETED"
+                phase, status = "DOCKED", "COMPLETED"
                 event(phase, "Returned to depot; simulated mission complete")
                 break
-            # Consume waypoints only once reached. Segment interpolation is collision
-            # checked against the known inflated occupancy grid.
-            while len(route) > 1 and hypot(position[0]-route[1][0],
-                                           position[1]-route[1][1]) < 1e-6:
-                route.pop(0)
-            if len(route) <= 1:
-                status, reason, phase = "PAUSED_SAFE", "INVALID_ROUTE", "PAUSED_SAFE"
-                event(phase, reason)
-                break
-            waypoint = route[1]
-            step_v = min(options.speed_mps, velocity+options.accel_mps2*options.dt_s)
-            step = min(step_v*options.dt_s,
-                       hypot(waypoint[0]-position[0],waypoint[1]-position[1]))
-            if step < 1e-8:
-                status, reason, phase = "PAUSED_SAFE", "ZERO_PROGRESS", "PAUSED_SAFE"
-                event(phase, reason)
-                break
-            ratio = step/hypot(waypoint[0]-position[0],waypoint[1]-position[1])
-            next_point = (position[0]+(waypoint[0]-position[0])*ratio,
-                          position[1]+(waypoint[1]-position[1])*ratio)
-            if not world.visible(position, next_point, closure):
-                status, reason, phase = "PAUSED_SAFE", "OBSTACLE_PROXIMITY", "PAUSED_SAFE"
-                velocity = 0.0
-                event(phase, reason)
-                break
-            position = next_point
-            velocity = step/options.dt_s
-            distance += step
-            time_s += options.dt_s
-            energy += step*options.drive_wh_per_m+options.base_power_w*options.dt_s/3600
-            frame()
-            if soc() < options.reserve_soc:
-                status, reason, phase = "PAUSED_SAFE", "BATTERY_RESERVE_REACHED", "PAUSED_SAFE"
-                velocity = 0.0
-                event(phase, reason)
-                break
+
+            if motion is None:
+                while len(route) > 1 and hypot(position[0]-route[1][0], position[1]-route[1][1]) < 1e-7:
+                    route.pop(0)
+                if len(route) <= 1 or not world.visible(position, route[1], closure):
+                    status, reason, phase = "PAUSED_SAFE", "OBSTACLE_PROXIMITY", "PAUSED_SAFE"
+                    event(phase, reason)
+                    break
+                dx, dy = route[1][0]-position[0], route[1][1]-position[1]
+                angle = remainder(atan2(dy, dx)-yaw, 2*pi)
+                if abs(angle) > 1e-7:
+                    profile = RestToRest(abs(angle), 0.8, 1.0)
+                    motion = (profile, position, yaw, 1 if angle > 0 else -1, True)
+                else:
+                    profile = RestToRest(hypot(dx, dy), options.speed_mps, options.accel_mps2)
+                    # Translate on the approved straight segment after rotating in place.
+                    motion = (profile, position, atan2(dy, dx), 1, False)
+                motion_start = time_s
+
+            profile, origin, heading, sign, turning = motion
+            elapsed = time_s-motion_start
+            dt = min(dt, profile.duration_s-elapsed)
+            travel, speed = profile.sample(elapsed+dt)
+            if turning:
+                advance(dt, origin, 0.0, heading+sign*travel, sign*speed)
+            else:
+                point = (origin[0]+cos(heading)*travel, origin[1]+sin(heading)*travel)
+                advance(dt, point, speed, yaw, 0.0)
+            if speed == 0:
+                motion = None
+            if soc() < options.reserve_soc and stop_request is None:
+                stop_request = "BATTERY_RESERVE_REACHED"
+                event("BRAKING", stop_request)
         else:
             status, reason, phase = "FAILED", "REPLAY_TIMEOUT", "FAILED"
-            velocity = 0.0
             event(phase, reason)
-    frame(True)
+    frame()
     return {
         "model": "campus-kinematic-replay-v1", "hardware_verified": False,
         "gazebo_verified": False, "ros_navigation_verified": False,
@@ -510,14 +585,12 @@ def replay(options: ReplayOptions = ReplayOptions(), campus: Campus | None = Non
         "phase": phase, "duration_sim_s": round(time_s, 2),
         "distance_m": round(distance, 3), "energy_estimated_wh": round(energy, 4),
         "final_soc_estimated": round(soc(), 6), "replans": replans,
-        "collision_detected_in_known_map": collision,
+        "collision_detected_in_known_map": any(world.clearance((f["x_m"], f["y_m"])) < 0 for f in frames),
         "world": world.theme, "geometry_schema": "cdr-shared-collision-world-v4",
         "collision_objects": len(world.obstacles),
-        "collision_checked": all(world.segment_safe(
-            (a["x_m"], a["y_m"]), (b["x_m"], b["y_m"]))
-            for a, b in zip(frames, frames[1:])),
+        "collision_checked": swept_safe,
         "minimum_sampled_clearance_m": round(min(
-            (world.clearance((f["x_m"], f["y_m"])) for f in frames), default=0), 4),
+            (world.clearance((f["x_m"], f["y_m"])) for f in frames), default=0), 4) if world.obstacles else None,
         "final_pose_m": [round(x, 3) for x in position],
         "closure_cells": [list(c) for c in sorted(closure)],
         "routes": planned_routes, "events": events, "frames": frames

@@ -78,6 +78,8 @@
  let robotGeneration=0,worldGeneration=0;
  async function onRobot(e){
     const token=++robotGeneration, {profile,robot,preview}=e.detail;
+    // The competition body uses the drive wheel spacing and dimensions of CDR-01.
+    if(profile==='cdr')return;
     const shell=(profile==='mecanum'?'mecanumChassis':(['cdr','rbot','lino'].includes(profile)?'chassis':null));
     const meshNames=['wheel','camera',...(shell?[shell]:[]),...(profile==='six'?['delivery']:[])];
     const results=await Promise.allSettled(meshNames.map(loadCad));

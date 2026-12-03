@@ -63,7 +63,7 @@ class GardenPhysicsTests(unittest.TestCase):
             self.assertEqual(
                 world.findtext("./model[@name='garden_flat_contact_patch']/link/collision/geometry/box/size"),
                 "8 8 0.2")
-            self.assertEqual(len(world.findall("./model[@name='cdr01']/link")),6)
+            self.assertEqual(len(world.findall("./model[@name='cdr01']/link")),8)
             self.assertIsNotNone(world.find("./model[@name='cdr01']/plugin[@name='gz::sim::systems::DiffDrive']"))
             self.assertFalse(any(m.get("name","").startswith("campus_bollard")
                                  for m in world.findall("model")))

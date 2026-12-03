@@ -170,7 +170,7 @@ class Robot:
         self.battery_soc = max(0.0, c.initial_soc - self.energy_wh / c.battery_wh)
         self.min_soc = min(self.min_soc, self.battery_soc)
         # Dead reckoning from simulated wheel odometry, not access to truth pose.
-        odom_step = delta * (1 + c.odom_scale_error) + self.rng.gauss(0, c.odom_noise_sigma_m)
+        odom_step = self.v * dt * (1 + c.odom_scale_error) + self.rng.gauss(0, c.odom_noise_sigma_m)
         est_omega = self.omega + self.rng.gauss(0, 0.002)
         self.estimated_yaw = wrap(self.estimated_yaw + est_omega*dt)
         self.estimated_x += odom_step * cos(self.estimated_yaw)
@@ -215,17 +215,15 @@ def run_mission(seed: int, cfg: Config | None = None, *, obstacle: bool = True,
         obstacles=([(px,pedestrian_y,0.28),(8.0,2.0,0.35),(20.0,-1.8,0.35)] if obstacle else [])
         if blocked_route:
             obstacles.append((15.0, 0.0, 0.5))
-        actual_proximity = obstacle_range(bot.x,bot.y,obstacles)
-        # Prospective stop checks are restricted to obstacles in the drive corridor.
-        # This is NOT a Nav2 costmap or a full obstacle-tracking algorithm.
-        pedestrian_future_y = min(2.5, py0+crossing_speed*max(0.0,bot.t+30.0-crossing_start))
+        # Yield to current occupants of the mapped crosswalk and its approach.
+        # Occupancy here is a simulated observation, without future actor positions.
         driving_hazards = []
-        for j,(ox,oy,rr) in enumerate(obstacles):
-            future_y = pedestrian_future_y if j == 0 else oy
-            corridor = c.robot_radius_m+rr+0.25
-            if ox > bot.x - 0.3 and (abs(oy-bot.y)<=corridor or
-                                    (j==0 and min(oy,future_y)<=corridor and max(oy,future_y)>=-corridor)):
-                driving_hazards.append((ox,oy,rr))
+        for index, (ox, oy, rr) in enumerate(obstacles):
+            clearance = c.robot_radius_m + rr + 0.25
+            in_lane = abs(oy-bot.y) <= clearance
+            in_crossing = obstacle and index == 0 and -3.1 <= oy <= clearance
+            if ox > bot.x-0.3 and (in_lane or in_crossing):
+                driving_hazards.append((ox, oy, rr))
         # Use conservative along-track clearance for a crossing hazard; avoid
         # optimistic diagonal range as the pedestrian moves toward the lane.
         forward_proximity = min((max(0.0,ox-bot.x-rr) for ox,oy,rr in driving_hazards),default=100.0)
@@ -239,6 +237,7 @@ def run_mission(seed: int, cfg: Config | None = None, *, obstacle: bool = True,
         bot.last_sensor_t=bot.t if not bot.stale_sensor else bot.last_sensor_t
         target_v,target_omega,_=bot.command(desired_v,desired_omega,noisy_proximity,mission)
         bot.step(target_v,target_omega)
+        actual_proximity = obstacle_range(bot.x, bot.y, obstacles)
         if actual_proximity < c.contact_distance_m:
             bot.contact_events += 1
             if len(contact_details)<3: contact_details.append([round(bot.t,2),round(bot.x,2),round(bot.v,2),round(pedestrian_y,2),round(actual_proximity,2),round(noisy_proximity,2)])

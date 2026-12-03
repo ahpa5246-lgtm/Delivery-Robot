@@ -236,13 +236,23 @@ function tick(wallTime){
   }
   state.lastWallTime=wallTime;requestAnimationFrame(tick);
 }
+window.addEventListener('cdr:physics-replay',()=>{
+  state.playing=false;
+  $('play').textContent='▶';
+});
+function labelDestinations(){
+  const warehouse=$('world-preset').value==='warehouse';
+  const labels=warehouse?{engineering:'Loading bay',library:'Parcel handover',student_center:'Sorting station'}:
+    {engineering:'Engineering',library:'Library',student_center:'Student center'};
+  for(const option of $('destination').options)option.textContent=labels[option.value]||option.textContent;
+}
 async function changeWorld(){
   $('run').disabled=true;
   const theme=$('world-preset').value;
   try{
     const response=await fetch('/api/map?'+new URLSearchParams({world:theme}));
     if(!response.ok)throw Error('Collision map unavailable');
-    state.map=await response.json();
+    state.map=await response.json();labelDestinations();
     state.run=null;state.simTime=0;
     window.__cdrReplayState={map:state.map,run:null,time:0};
     window.dispatchEvent(new CustomEvent('cdr:world-map',{detail:{map:state.map,world:theme}}));
@@ -271,8 +281,13 @@ canvas.addEventListener('click',(e)=>{
 });
 (async()=>{
   try{
-    const response=await fetch('/api/map');if(!response.ok)throw Error('Map API unavailable');
-    state.map=await response.json();window.__cdrReplayState={map:state.map,run:null,time:0};
+    if(new URLSearchParams(location.search).get('view')==='competition'){
+      $('world-preset').value='warehouse';
+      $('scenario').value='clear';
+    }
+    const response=await fetch('/api/map?'+new URLSearchParams({world:$('world-preset').value}));
+    if(!response.ok)throw Error('Map API unavailable');
+    state.map=await response.json();labelDestinations();window.__cdrReplayState={map:state.map,run:null,time:0};
     await Promise.all([loadGazeboEvidence(),loadReferences()]);await fetchRun();requestAnimationFrame(tick);
   }catch(err){$('status').textContent='OFFLINE';$('reason').textContent=err.message;}
 })();

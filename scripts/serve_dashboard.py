@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 from functools import lru_cache
 import os
@@ -45,6 +46,36 @@ def gazebo_garden_resource() -> tuple[int, str, bytes]:
         return 200, "application/json", json.dumps(data).encode("utf-8")
     except (ValueError, OSError, TypeError):
         return 422, "application/json", b'{"error":"Invalid Gazebo experiment recording"}'
+
+
+def competition_recording(theme: str) -> tuple[int, str, bytes]:
+    """Serve the captured physics run for this exact map, when available."""
+    media = "application/json"
+    if theme not in {"campus", "warehouse"}:
+        return 400, media, b'{"error":"Invalid Gazebo recording world"}'
+    path = REPO_ROOT / "experiments" / "competition_gazebo" / theme / "latest_run.json"
+    if not path.is_file():
+        return 404, media, b'{"error":"No Gazebo recording available for this world"}'
+    try:
+        if path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Gazebo recording too large")
+        data = json.loads(path.read_bytes())
+        frames = data["frames"]
+        if (data["schema"] != "cdr-gazebo-competition-v1" or
+                data["source"] != "gazebo_harmonic_world_pose" or data["world"] != theme or
+                len(frames) < 10 or not data["metrics"]["passed"]):
+            raise ValueError("Gazebo recording did not pass the motion criteria")
+        if data["layout_sha256"] != hashlib.sha256((REPO_ROOT / "world" / "campus_layout.json").read_bytes()).hexdigest():
+            raise ValueError("Gazebo recording belongs to a different map revision")
+        keys = ("time_s", "x_m", "y_m", "z_m", "speed_mps", "yaw_rad")
+        if (not all(all(type(frame[key]) in (int, float) and math.isfinite(frame[key])
+                        for key in keys) for frame in frames)
+                or any(a["time_s"] >= b["time_s"] for a, b in zip(frames, frames[1:]))
+                or frames[0]["time_s"] != 0 or data["duration_sim_s"] != frames[-1]["time_s"]):
+            raise ValueError("Invalid Gazebo timestamps or poses")
+        return 200, media, json.dumps(data, allow_nan=False).encode()
+    except (TypeError, ValueError, KeyError, OSError, OverflowError):
+        return 422, media, b'{"error":"Gazebo recording invalid, outdated, or outside acceptance limits"}'
 
 
 def garden_resource(name: str) -> tuple[int, str, bytes]:
@@ -144,6 +175,10 @@ def response_for(path: str) -> tuple[int, str, bytes]:
     parsed = urlsplit(path)
     if parsed.path.startswith("/garden-assets/"):
         return garden_resource(parsed.path[len("/garden-assets/"):])
+    if parsed.path == "/api/competition-gazebo":
+        options = parse_qs(parsed.query)
+        themes = options.get("world", [])
+        return competition_recording(themes[0] if len(themes) == 1 else "")
     if parsed.path == "/api/garden-asset":
         return 200, "application/json", json.dumps(garden_status()).encode("utf-8")
     if parsed.path == "/api/garden-gazebo-run":

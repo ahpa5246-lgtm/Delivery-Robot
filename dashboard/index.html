@@ -72,7 +72,10 @@
 
           <canvas id="map" width="1152" height="720" role="img" aria-label="2D campus map with buildings, paths, robot, and delivery destination"></canvas>
           <div class="robot-inspector-label">3D MODEL PREVIEW<strong id="inspector-model">CDR-01 delivery concept</strong></div>
-          <div class="scene-3d-bar"><span id="scene-status">LOADING 3D SCENE</span><div class="camera-buttons"><button data-camera="orbit" class="active" type="button">Orbit</button><button data-camera="street" type="button">Street</button><button data-camera="follow" type="button">Follow</button><button data-camera="top" type="button">Top</button></div></div>
+          <div class="scene-3d-bar"><span id="scene-status">LOADING 3D SCENE</span><div class="camera-buttons"><button data-camera="orbit" class="active" type="button">Orbit</button><button data-camera="cinematic" type="button">Cinematic</button><button data-camera="street" type="button">Street</button><button data-camera="follow" type="button">Follow</button><button data-camera="top" type="button">Top</button></div></div>
+          <div id="competition-readout" class="competition-readout" aria-hidden="true">
+            <strong>Mission ready</strong><span>CDR-01</span>
+          </div>
           <div class="map-overlay">MAP COORDINATES <strong>LOCAL XY</strong><br>32 × 20 METRES <span>·</span> NOT TO SCALE</div><div class="map-badge">SCRIPTED NAVIGATION <span class="accent">●</span></div></div>
         <div class="garden-dashboard-note" id="garden-dashboard-note" hidden>
           <strong>REAL 3DGS GARDEN · ROBOT PLACEMENT PREVIEW</strong>
@@ -114,6 +117,12 @@
           </div>
           <p id="debug-clearance-source" class="debug-source">Loading model provenance…</p>
         </section>
+        <div class="competition-recording">
+          <button id="physics-recording" type="button">Replay Gazebo recording</button>
+          <input id="physics-timeline" type="range" min="0" max="1" step="0.01" value="0"
+            aria-label="Gazebo recording playback position" hidden>
+          <span id="physics-recording-status" role="status"></span>
+        </div>
         <div class="playback">
           <button id="play" title="Pause or resume replay" aria-label="Pause or resume replay">Ⅱ</button><span class="time" id="elapsed">00:00</span><input id="timeline" aria-label="Replay position" type="range" min="0" max="100" value="0"><span class="time muted" id="total">00:00</span><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="12">12×</option><option value="30">30×</option></select>
         </div>

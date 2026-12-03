@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'scripts/generate_gazebo_world.py'
+      - 'scripts/record_competition_gazebo.py'
       - 'scripts/generate_campus_gazebo.py'
       - 'cdr_sim/campus.py'
       - 'world/campus_layout.json'
@@ -73,6 +74,23 @@ jobs:
             kill $bridge_pid 2>/dev/null || true
             echo "PASS: ROS2 watchdog relays motion and auto-stops Gazebo on command timeout" >> /work/experiments/gazebo_smoke/outcome.txt
           '
+      - name: Record world pose and wheel odometry in both delivery environments
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" ros:jazzy-ros-base bash -e -o pipefail -c '
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ros-jazzy-ros-gz
+            source /opt/ros/jazzy/setup.bash
+            cd /work
+            python3 scripts/record_competition_gazebo.py warehouse
+            python3 scripts/record_competition_gazebo.py campus
+          '
+      - name: Upload competition simulator recordings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: competition-gazebo-recordings
+          path: experiments/competition_gazebo/
+          if-no-files-found: ignore
       - name: Upload actual Gazebo startup and observation logs
         if: always()
         uses: actions/upload-artifact@v4

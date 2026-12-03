@@ -31,26 +31,23 @@ def box_link(model, name, pose, size, mass):
     return link
 
 
-def wheel_link(model,name,pose,radius,width,mass,caster=False):
-    link=child(model,'link',name=name)
-    child(link,'pose',pose)
-    inertial=child(link,'inertial');child(inertial,'mass',mass)
-    tensor=child(inertial,'inertia')
-    if caster:
-        i=2*mass*radius**2/5
-        vals={'ixx':i,'iyy':i,'izz':i}
-    else:
-        # Cylinder Z axis is rotated 90deg around X to point along chassis Y.
-        vals={'ixx':mass*(3*radius**2+width**2)/12,
-              'iyy':mass*radius**2/2,
-              'izz':mass*(3*radius**2+width**2)/12}
-    for axis in ('ixx','iyy','izz','ixy','ixz','iyz'):
-        child(tensor,axis,round(vals.get(axis,0),8))
-    for part in ('collision','visual'):
-        geom=child(child(link,part,name=name+'_'+part),'geometry')
-        if caster:child(child(geom,'sphere'),'radius',radius)
-        else:
-            cyl=child(geom,'cylinder');child(cyl,'radius',radius);child(cyl,'length',width)
+def wheel_link(model, name, pose, radius, width, mass):
+    link = child(model, 'link', name=name)
+    child(link, 'pose', pose)
+    inertial = child(link, 'inertial')
+    child(inertial, 'mass', mass)
+    tensor = child(inertial, 'inertia')
+    # The cylinder and inertia share the link frame. Only the link pose
+    # rotates local Z onto the axle in the model frame.
+    transverse = mass * (3 * radius**2 + width**2) / 12
+    child(tensor, 'ixx', round(transverse, 8))
+    child(tensor, 'iyy', round(transverse, 8))
+    child(tensor, 'izz', round(mass * radius**2 / 2, 8))
+    for part in ('collision', 'visual'):
+        geom = child(child(link, part, name=name+'_'+part), 'geometry')
+        cylinder = child(geom, 'cylinder')
+        child(cylinder, 'radius', radius)
+        child(cylinder, 'length', width)
     return link
 
 
@@ -96,9 +93,12 @@ def generate():
     for side,y in [('left',0.19),('right',-0.19)]:
         wheel_link(robot,side+'_wheel',f'0 {y} 0.12 1.57079632679 0 0',0.12,0.06,2)
         joint(robot,side+'_wheel_joint','chassis',side+'_wheel')
-    for location,x in [('front',0.24),('rear',-0.24)]:
-        wheel_link(robot,location+'_caster',f'{x} 0 0.075 0 0 0',0.075,0.0,0.3,caster=True)
-        joint(robot,location+'_caster_joint','chassis',location+'_caster',kind='ball')
+    for location, x in [('front', 0.23), ('rear', -0.23)]:
+        swivel, wheel = location+'_caster_fork', location+'_caster'
+        box_link(robot, swivel, f'{x+0.025} 0 0.157 0 0 0', (0.06, 0.06, 0.05), 0.12)
+        wheel_link(robot, wheel, f'{x} 0 0.075 1.57079632679 0 0', 0.075, 0.03, 0.18)
+        joint(robot, swivel+'_joint', 'chassis', swivel, axis='0 0 1')
+        joint(robot, wheel+'_joint', swivel, wheel)
     imu=child(chassis,'sensor',name='imu',type='imu');child(imu,'always_on','true');child(imu,'update_rate',100)
     child(imu,'topic','/model/cdr01/imu')
     drive=child(robot,'plugin',filename='gz-sim-diff-drive-system',name='gz::sim::systems::DiffDrive')

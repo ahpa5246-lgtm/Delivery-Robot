@@ -6,6 +6,12 @@
 'use strict';
 (() => {
   const T = window.THREE;
+  const competition = new URLSearchParams(location.search).get('view') === 'competition';
+  const stageReadout = document.getElementById('competition-readout');
+  const physicsButton=document.getElementById('physics-recording');
+  const physicsTimeline=document.getElementById('physics-timeline');
+  const physicsStatus=document.getElementById('physics-recording-status');
+  let recording=null, recordingStart=0, recordingTime=0, recordingRequest=0;
   const root = document.getElementById('scene3d');
   const status = document.getElementById('scene-status');
   const modelSelect = document.getElementById('robot-profile');
@@ -69,7 +75,7 @@
   const camera = new T.PerspectiveCamera(48, 1, 0.1, 170);
   const target = new T.Vector3(16,0,-10);
   let orbitAz = Math.PI*0.28, orbitElevation=0.69, orbitRadius=root.clientWidth<650?40:29;
-  let cameraMode = 'orbit', dragging=false, oldX=0, oldY=0;
+  let cameraMode = competition ? 'cinematic' : 'orbit', dragging=false, oldX=0, oldY=0;
   function setPose() {
     const horizontal = orbitRadius*Math.cos(orbitElevation);
     camera.position.set(target.x+Math.cos(orbitAz)*horizontal,
@@ -93,7 +99,7 @@
         glass=mat(0x87c0ce,{roughness:0.2,metalness:0.22,transparent:true,opacity:0.72});
   const environment = new T.Group();scene.add(environment);
   const pathGroup=new T.Group();scene.add(pathGroup);
-  let robot=null, map=null, lastRun=null, playbackTime=0;
+  let robot=null, map=null, lastRun=null, playbackTime=0, cameraSnap=true;
   let lastAnim=performance.now(), lastX=2,lastY=2;
   const cube=(parent,w,h,d,color,x,y,z,shadow=true)=>{
     const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),color);
@@ -123,7 +129,7 @@
     g.font='bold 49px system-ui';g.fillText(label,256,64,494);
     const texture=new T.CanvasTexture(c);texture.encoding=T.sRGBEncoding;
     const plane=new T.Mesh(new T.PlaneGeometry(w,w/4),new T.MeshBasicMaterial({map:texture,transparent:true,side:T.DoubleSide}));
-    plane.position.set(x,y,z);plane.rotation.x=-Math.PI/2;parent.add(plane);
+    plane.position.set(x,y,z);plane.rotation.x=-Math.PI/2;parent.add(plane);return plane;
     return plane;
   }
   function treeAt(x,z,i){
@@ -216,31 +222,174 @@
     const words={depot:'DOCK',engineering:'ENGINEERING',library:'LIBRARY',student_center:'STUDENT CENTER'};
     signText(environment,words[name]||name,p[0],.11,-p[1]-.7,2.0);
   }
+  const steel = mat(0x414750,{metalness:.48,roughness:.43});
+  const panelSteel = mat(0x606871,{metalness:.28,roughness:.52});
+  const yellow = mat(0xf9bf38,{roughness:.45});
+  const tubeLight = mat(0xe7f4ff,{emissive:0xd0e6ff,emissiveIntensity:1.6});
+  const concreteCanvas = document.createElement('canvas');
+  concreteCanvas.width = concreteCanvas.height = 256;
+  const concreteContext = concreteCanvas.getContext('2d');
+  const pixels = concreteContext.createImageData(256,256);
+  let noise = 42;
+  for(let y=0; y<256; y++) for(let x=0; x<256; x++){
+    noise = (Math.imul(noise,1664525)+1013904223)>>>0;
+    const grain = 113 + (noise>>>28) + Math.round(4*Math.sin(x*.08)*Math.sin(y*.07));
+    const mark = (Math.abs(x-128)<2&&Math.abs(y-128)<6)||
+      (Math.abs(y-128)<2&&Math.abs(x-128)<6);
+    const tone = mark ? 187 : x===0||y===0 ? grain-15 : grain;
+    pixels.data.set([tone,tone,tone+3,255],(y*256+x)*4);
+  }
+  concreteContext.putImageData(pixels,0,0);
+  const concrete = new T.CanvasTexture(concreteCanvas);
+  concrete.wrapS = concrete.wrapT = T.RepeatWrapping;
+  concrete.repeat.set(11,7);concrete.encoding=T.sRGBEncoding;
+  const concreteMat = mat(0xcdd1d4,{map:concrete,roughness:.76,metalness:.07});
+
+  function warehouseHall(data) {
+    const w=data.width_m||32, h=data.height_m||20;
+    // Walls sit outside the map; the open trusses clear the robot and racking.
+    for(const x of [-.18,w+.18]) {
+      for(let y=1;y<h;y+=2)cube(environment,.16,5.2,2,panelSteel,x,2.60,-y,false);
+      for(let y=0;y<=h;y+=4)cube(environment,.30,5.2,.22,steel,x,2.60,-y);
+    }
+    for(const z of [.18,-h-.18]) {
+      for(let x=1;x<w;x+=2)cube(environment,2,5.2,.16,panelSteel,x,2.60,z,false);
+      for(let x=0;x<=w;x+=4)cube(environment,.22,5.2,.30,steel,x,2.60,z);
+    }
+    for(let x=2;x<w;x+=4) {
+      cube(environment,.14,.28,h,steel,x,4.95,-h/2,false);
+      for(let y=2;y<h;y+=4)cube(environment,.22,.085,2.4,tubeLight,x,4.68,-y,false);
+    }
+    for(const [name,[x,y]] of Object.entries(data.stops)){
+      for(const offset of [-.64,.64]){
+        cube(environment,1.28,.004,.038,yellow,x,.020,-y+offset,false);
+        cube(environment,.038,.004,1.28,yellow,x+offset,.020,-y,false);
+      }
+      signText(environment,({depot:'CHARGE',engineering:'LOADING',library:'HANDOVER',
+        student_center:'SORTING'})[name],x,.025,-y+.94,1.28);
+    }
+  }
+
+  function warehouseBlock([x0,y0,x1,y1],i) {
+    const w=x1-x0,d=y1-y0,x=(x0+x1)/2,z=-(y0+y1)/2;
+    cube(environment,w,i===3?.8:2.8,d,steel,x,i===3?.4:1.4,z);
+    const panelHeight=i===3?.7:2.67;
+    for(let column=x0+.28;column<x1;column+=.55){
+      for(const side of [-y0+.019,-y1-.019]){
+        cube(environment,.037,panelHeight,.037,panelSteel,column,panelHeight/2,side,false);
+      }
+    }
+    for(let row=y0+.28;row<y1;row+=.55){
+      for(const side of [x0-.019,x1+.019]){
+        cube(environment,.037,panelHeight,.037,panelSteel,side,panelHeight/2,-row,false);
+      }
+    }
+    for(const side of [-y0+.025,-y1-.025]){
+      cube(environment,w*.99,.049,.043,yellow,x,.18,side,false);
+    }
+    for(const side of [x0-.025,x1+.025]){
+      cube(environment,.043,.049,d*.99,yellow,side,.18,z,false);
+    }
+    if(i!==3)signText(environment,['LOADING A','STAGING B','SORTING C'][i],x,2.81,z,2.4);
+  }
+
   function constructEnvironment(data){
     map=data;
     environment.clear();
     const warehouse=worldSelect.value==='warehouse';
-    const base=cube(environment,35,.36,23,warehouse?mat(0x5b6066):grass,16,-.18,-10);
+    cameraSnap=true;
+    if(worldSelect.value==='warehouse'){
+      scene.background.setHex(0x13171e);scene.fog.color.setHex(0x13171e);
+      hemi.intensity=.70;sun.intensity=1.06;
+    }else{
+      scene.background.setHex(0x142b3b);scene.fog.color.setHex(0x142b3b);
+      hemi.intensity=1.0;sun.intensity=1.50;
+    }
+    const base=cube(environment,warehouse?32:35,.36,warehouse?20:23,
+      warehouse?concreteMat:grass,16,-.18,-10);
     base.castShadow=false;
-    for(const y of [7,14]) {
-      cube(environment,32,.035,1.75,warehouse?pavement:pavers,16,.018,-y,false);
+    if(warehouse)warehouseHall(data);
+    else{
+      for(const y of [7,14])cube(environment,32,.035,1.75,pavers,16,.018,-y,false);
+      for(const x of [6.5,16,26])cube(environment,1.65,.037,20,pavers,x,.022,-10,false);
+      cube(environment,5,.035,3.1,road,3.5,.02,-2.5,false);
     }
-    for(const x of [6.5,16,26]) {
-      cube(environment,1.65,.037,20,warehouse?pavement:pavers,x,.022,-10,false);
-    }
-    // Subtle square parking and loading bay
-    cube(environment,5,.035,3.1,road,3.5,.02,-2.5,false);
-    data.buildings.forEach((b,i)=>{
+    data.buildings.forEach((bounds,i)=>{
       const start=environment.children.length;
-      building(i,b,worldSelect.value);
+      if(warehouse)warehouseBlock(bounds,i);
+      else building(i,bounds,worldSelect.value);
       for(const item of environment.children.slice(start))item.userData.buildingIndex=i;
     });
-    // V4: No independent solid scenery here. Collision-enabled furnishings and
-    // CAD props are drawn exclusively from map.fixtures in environment-detail.js
-    // and cad-enhancement.js. This prevents phantom collisions in the 3D replay.
-    Object.entries(data.stops).forEach(([name,p])=>addStop(name,p));
+    if(!warehouse)Object.entries(data.stops).forEach(([name,p])=>addStop(name,p));
     status.textContent='INTERACTIVE 3D — KINEMATIC REPLAY / NOT GAZEBO';
     window.dispatchEvent(new CustomEvent('cdr:environment',{detail:{environment,theme:worldSelect.value,map:data}}));
+  }
+  function shellPart(parent,length,width,height,radius,material,x,y,z) {
+    const halfLength=length/2, halfWidth=width/2;
+    const shape=new T.Shape();
+    shape.moveTo(-halfLength+radius,-halfWidth);
+    shape.lineTo(halfLength-radius,-halfWidth);
+    shape.quadraticCurveTo(halfLength,-halfWidth,halfLength,-halfWidth+radius);
+    shape.lineTo(halfLength,halfWidth-radius);
+    shape.quadraticCurveTo(halfLength,halfWidth,halfLength-radius,halfWidth);
+    shape.lineTo(-halfLength+radius,halfWidth);
+    shape.quadraticCurveTo(-halfLength,halfWidth,-halfLength,halfWidth-radius);
+    shape.lineTo(-halfLength,-halfWidth+radius);
+    shape.quadraticCurveTo(-halfLength,-halfWidth,-halfLength+radius,-halfWidth);
+    const geo=new T.ExtrudeGeometry(shape,{depth:height,bevelEnabled:true,
+      bevelThickness:.006,bevelSize:.006,bevelSegments:2,curveSegments:8});
+    const part=new T.Mesh(geo,material);
+    part.rotation.x=-Math.PI/2;part.position.set(x,y,z);
+    part.castShadow=part.receiveShadow=true;parent.add(part);
+    return part;
+  }
+  const porcelain=mat(0xcbd4dc,{metalness:.42,roughness:.34});
+  const carbon=mat(0x22262c,{metalness:.32,roughness:.53});
+  const signalCyan=mat(0xaffbff,{emissive:0x64edff,emissiveIntensity:1.65});
+  const signalAmber=mat(0xffc16a,{emissive:0xff7b1a,emissiveIntensity:1.45});
+  const shadowCanvas=document.createElement('canvas');
+  shadowCanvas.width=shadowCanvas.height=128;
+  const shadowContext=shadowCanvas.getContext('2d');
+  const shading=shadowContext.createRadialGradient(64,64,10,64,64,64);
+  shading.addColorStop(0,'rgba(14,15,19,.60)');
+  shading.addColorStop(.55,'rgba(14,15,19,.33)');
+  shading.addColorStop(1,'rgba(14,15,19,0)');
+  shadowContext.fillStyle=shading;shadowContext.fillRect(0,0,128,128);
+  const shadowTexture=new T.CanvasTexture(shadowCanvas);
+  function deliveryRobot(group) {
+    const contactShadow=new T.Mesh(new T.PlaneGeometry(.92,.69),new T.MeshBasicMaterial({
+      map:shadowTexture,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2
+    }));
+    contactShadow.rotation.x=-Math.PI/2;contactShadow.position.y=.005;group.add(contactShadow);
+    shellPart(group,.55,.35,.096,.055,carbon,0,.154,0);
+    shellPart(group,.55,.35,.128,.055,porcelain,0,.252,0);
+    shellPart(group,.47,.30,.099,.041,carbon,-.016,.385,0);
+    cube(group,.389,.078,.24,mat(0x0e151f),-.024,.416,0);
+    const parcel=cube(group,.20,.064,.15,mat(0xb78556),-.03,.448,0);
+    parcel.name='competition-parcel';
+    cube(parcel,.026,.004,.15,mat(0xd4b084),0,.034,0,false);
+    const hatch=new T.Group();hatch.name='competition-hatch';
+    hatch.position.set(-.235,.485,0);group.add(hatch);
+    shellPart(hatch,.456,.30,.022,.041,porcelain,.225,0,0);
+    cyl(hatch,.053,.062,.047,carbon,.13,.051,0);
+    cyl(hatch,.022,.022,.008,signalCyan,.13,.079,0);
+    for(const side of [-1,1]){
+      cube(group,.032,.018,.043,signalCyan,.266,.256,side*.115);
+      cube(group,.032,.026,.035,signalAmber,-.262,.247,side*.108);
+      const wheel=new T.Group();wheel.position.set(0,.12,side*.19);
+      wheel.name=side<0?'drive-left':'drive-right';group.add(wheel);
+      cyl(wheel,.12,.12,.06,rubber,0,0,0,[Math.PI/2,0,0]);
+      cyl(wheel,.069,.069,.065,panelSteel,0,0,0,[Math.PI/2,0,0]);
+      for(let k=0;k<6;k++){
+        const a=k*Math.PI/3;
+        cyl(wheel,.009,.009,.006,carbon,.044*Math.cos(a),.044*Math.sin(a),side*.034,[Math.PI/2,0,0]);
+      }
+    }
+    for(const x of [-.23,.23])cyl(group,.075,.075,.03,rubber,x,.075,0,[Math.PI/2,0,0]);
+    cube(group,.027,.048,.13,carbon,.282,.206,0);
+    cube(group,.029,.009,.10,signalCyan,.292,.210,0,false);
+    const badge=signText(group,'CDR–01',0,.318,.182,.22);
+    badge.rotation.set(0,0,0);
   }
   function makeRobot(profile){
     if(robot){scene.remove(robot);robot.traverse(o=>{if(o.isMesh&&!o.userData.sharedCad){o.geometry.dispose();}});}
@@ -250,7 +399,8 @@
       {metalness:.35,roughness:.45});
     const bodyW=compact?.56:(rover?1.25:1.00),bodyD=compact?.48:(rover?.83:.68);
     const height=compact?.25:low?.23:.36;
-    if(compact){
+    if(profile==='cdr'){deliveryRobot(g);}
+    else if(compact){
       cyl(g,.35,.35,.19,basecolor,0,.26,0);
       cyl(g,.27,.27,.07,dark,0,.4,0);
       cyl(g,.17,.17,.06,cyan,0,.46,0);
@@ -269,7 +419,7 @@
       }
     }
     const wxs=six?[-.35,0,.35]:[-.32,.32];
-    for(const x of wxs){
+    if(profile!=='cdr')for(const x of wxs){
       for(const side of [-1,1]){
         const z=side*(bodyD*.5+.045);
         const wheel=cyl(g,compact?.115:rover?.23:.17,compact?.115:rover?.23:.17,.10,rubber,
@@ -282,7 +432,8 @@
         wheel.name='wheel';
       }
     }
-    if(compact){
+    if(profile==='cdr'){ /* The metric body already includes its sensor head. */ }
+    else if(compact){
       cyl(g,.03,.03,.42,mat(0xaac8ce),0,.64,0);
       cyl(g,.16,.16,.055,dark,0,.88,0);
     }else{
@@ -309,7 +460,12 @@
     let lo=0,hi=frames.length-1;
     while(lo+1<hi){const md=(lo+hi)>>1;if(frames[md].time_s<=time)lo=md;else hi=md;}
     const a=frames[lo],b=frames[hi],dt=b.time_s-a.time_s,amount=dt>0?Math.max(0,Math.min(1,(time-a.time_s)/dt)):0;
-    return {p:{x_m:a.x_m+(b.x_m-a.x_m)*amount,y_m:a.y_m+(b.y_m-a.y_m)*amount},next:b};
+    const lerp=(x,y)=>x+(y-x)*amount;
+    const deltaYaw=Math.atan2(Math.sin(b.yaw_rad-a.yaw_rad),Math.cos(b.yaw_rad-a.yaw_rad));
+    return {p:{...a,x_m:lerp(a.x_m,b.x_m),y_m:lerp(a.y_m,b.y_m),
+      z_m:lerp(a.z_m||0,b.z_m||0),
+      yaw_rad:a.yaw_rad+deltaYaw*amount,speed_mps:lerp(a.speed_mps,b.speed_mps),
+      wheel_angle_rad:a.wheel_angle_rad?.map((angle,i)=>lerp(angle,b.wheel_angle_rad[i]))},next:b};
   }
   let lastPathTime=-1, lastPathRun=null;
   function updateRoutes(){
@@ -340,16 +496,76 @@
       }
     }
   }
+  function applyPose(p,time) {
+    const dx=p.x_m-lastX,dy=p.y_m-lastY;
+    if(Number.isFinite(p.yaw_rad))robot.rotation.y=p.yaw_rad;
+    else if(Math.hypot(dx,dy)>.006)robot.rotation.y=Math.atan2(dy,dx);
+    robot.position.set(p.x_m,p.z_m||0,-p.y_m);
+    lastX=p.x_m;lastY=p.y_m;
+    for(const [i,name] of ['drive-left','drive-right'].entries()){
+      const wheel=robot.getObjectByName(name);
+      if(wheel)wheel.rotation.z=-(p.wheel_angle_rad?.[i]||0);
+    }
+    const opened=!recording&&lastRun?.events.find(e=>e.state==='HANDOVER_OPEN'&&e.time_s<=time);
+    const hatch=robot.getObjectByName('competition-hatch');
+    const parcel=robot.getObjectByName('competition-parcel');
+    if(hatch){
+      const delta=opened?time-opened.time_s:0;
+      hatch.rotation.z=1.35*Math.max(0,Math.min(1,delta/.7,(3-delta)/.7));
+    }
+    if(parcel)parcel.visible=!recording&&(!opened||time-opened.time_s<1.5);
+    if(stageReadout){
+      const label=stageReadout.querySelector('strong');
+      label.textContent=recording?'Gazebo · world pose':({OUTBOUND:'En route',HANDOVER_OPEN:'Parcel handover',RETURNING:'Returning to dock',
+        DOCKED:'Docked',PAUSED_SAFE:'Stopped',AWAITING_HANDOVER:'Awaiting authorization'})[p.phase]||'Mission ready';
+      stageReadout.querySelector('span').textContent=Number(p.speed_mps||0).toFixed(2)+' m/s · CDR-01';
+    }
+  }
+  function closeRecording(){
+    recordingRequest++;
+    if(!recording)return;
+    recording=null;physicsTimeline.hidden=true;
+    physicsButton.textContent='Replay Gazebo recording';
+    physicsStatus.textContent='';
+    status.textContent='INTERACTIVE 3D — KINEMATIC REPLAY / NOT GAZEBO';
+    syncReplay();
+  }
+  physicsButton.addEventListener('click',async()=>{
+    if(recording){closeRecording();return;}
+    const request=++recordingRequest;
+    const world=worldSelect.value;
+    physicsStatus.textContent='Loading recorded world pose…';
+    try{
+      const response=await fetch('/api/competition-gazebo?'+new URLSearchParams({world}));
+      const run=await response.json();
+      if(!response.ok)throw new Error(run.error);
+      if(request!==recordingRequest)return;
+      view3d.click();
+      modelSelect.value='cdr';updateProfileLink();makeRobot('cdr');
+      document.querySelector('[data-camera="cinematic"]').click();
+      recording=run;recordingStart=performance.now();recordingTime=0;
+      physicsTimeline.max=run.duration_sim_s;physicsTimeline.value=0;physicsTimeline.hidden=false;
+      physicsButton.textContent='Return to modeled mission';
+      physicsStatus.textContent=`World-pose travel ${run.metrics.world_pose_travel_m} m · odometry RMSE ${run.metrics.position_odometry_rmse_m} m`;
+      status.textContent='RECORDED GAZEBO HARMONIC · WORLD POSE';
+      window.dispatchEvent(new Event('cdr:physics-replay'));
+    }catch(error){
+      if(request===recordingRequest)physicsStatus.textContent=error.message;
+    }
+  });
+  physicsTimeline.addEventListener('input',()=>{
+    if(!recording)return;
+    recordingStart=null;recordingTime=Number(physicsTimeline.value);cameraSnap=true;
+  });
   function syncReplay(event) {
     if(event?.detail?.run)lastRun=event.detail.run;
-    if(event?.detail?.time!==undefined)playbackTime=event.detail.time;
-    const o=trajectory(lastRun,playbackTime);
-    if(o&&robot){
-      const x=o.p.x_m,z=-o.p.y_m;let dx=x-lastX,dy=o.p.y_m-lastY;
-      if(Math.hypot(dx,dy)>.006)robot.rotation.y=Math.atan2(dy,dx);
-      robot.position.set(x,0,z);
-      lastX=x;lastY=o.p.y_m;
+    if(event?.detail?.time!==undefined){
+      if(Math.abs(event.detail.time-playbackTime)>2.5)cameraSnap=true;
+      playbackTime=event.detail.time;
     }
+    if(recording)return;
+    const o=trajectory(lastRun,playbackTime);
+    if(o&&robot)applyPose(o.p,playbackTime);
     updateRoutes();
   }
   let sceneReady=false;
@@ -378,7 +594,43 @@
     if(timestamp-lastGpuFrame<32)return;
     lastGpuFrame=timestamp;
     refreshSize();
-    if(cameraMode==='follow'&&robot){
+    if(recording&&robot){
+      if(recordingStart!==null)recordingTime=Math.min(recording.duration_sim_s,Math.max(0,(timestamp-recordingStart)/1000));
+      physicsTimeline.value=recordingTime;
+      const pose=trajectory(recording,recordingTime);
+      if(pose)applyPose(pose.p,recordingTime);
+    }
+    stage.classList.toggle('competition-camera',cameraMode==='cinematic');
+    if(cameraMode==='cinematic'&&robot){
+      const heading=robot.rotation.y;
+      const direction=new T.Vector3(Math.cos(heading),0,-Math.sin(heading));
+      const side=new T.Vector3(-direction.z,0,direction.x);
+      const focus=robot.position.clone().addScaledVector(direction,.17);focus.y=robot.position.y+.32;
+      const bounds=map.buildings.concat((map.fixtures||[]).map(f=>f.footprint_m));
+      const options=[[1.48,1.12],[1.48,-1.12],[-1.48,1.12],[-1.48,-1.12],[.15,.86],[.15,-.86]];
+      const desired=robot.position.clone();
+      let clear=false;
+      for(const [along,across] of options){
+        desired.copy(robot.position).addScaledVector(direction,along).addScaledVector(side,across);
+        desired.x=T.MathUtils.clamp(desired.x,.24,31.76);
+        desired.z=T.MathUtils.clamp(desired.z,-19.76,-.24);
+        desired.y=robot.position.y+.77;
+        // Cast a short sight line against the same footprints used by the planner.
+        clear=true;
+        for(let t=1;t<=12&&clear;t++){
+          const x=focus.x+(desired.x-focus.x)*t/12,y=-(focus.z+(desired.z-focus.z)*t/12);
+          clear=!bounds.some(([x0,y0,x1,y1])=>x>=x0-.10&&x<=x1+.10&&y>=y0-.10&&y<=y1+.10);
+        }
+        if(clear)break;
+      }
+      if(!clear)desired.set(robot.position.x+direction.x*.35,robot.position.y+1.9,robot.position.z+direction.z*.35);
+      if(cameraSnap||camera.position.distanceTo(desired)>1.45){
+        camera.position.copy(desired);target.copy(focus);cameraSnap=false;
+      }else{
+        camera.position.lerp(desired,.20);target.lerp(focus,.24);
+      }
+      camera.lookAt(target);
+    }else if(cameraMode==='follow'&&robot){
       // Keep the camera almost vertically above the robot. Buildings must not
       // hide the tracked vehicle during a handover or final approach.
       const focus=new T.Vector3(robot.position.x,.34,robot.position.z);
@@ -390,10 +642,11 @@
       if(cameraMode!=='top')setPose();
     }
     renderer.setViewport(0,0,root.clientWidth,root.clientHeight);
+    pathGroup.visible=!recording&&cameraMode!=='cinematic';
     renderer.render(scene,camera);
     // Dedicated robot model inspector: the robot remains visible independently
     // of whether buildings would occlude the main world camera.
-    if(previewRobot) {
+    if(previewRobot&&cameraMode!=='cinematic') {
       previewRobot.rotation.y=timestamp*.00026;
       const w=root.clientWidth,h=root.clientHeight;
       const side=Math.min(w<490?120:164,Math.floor(w*.32),Math.floor(h*.44));
@@ -448,7 +701,8 @@
     btn.addEventListener('click',()=>{
       const mode=btn.dataset.camera;
       cameraMode=mode;
-      if(mode==='top'){
+      if(mode==='cinematic'){cameraSnap=true;}
+      else if(mode==='top'){
         target.set(16,0,-10);camera.position.set(16,45,-10.01);camera.lookAt(target);
       }else if(mode==='follow'){orbitRadius=9;orbitElevation=1.14;orbitAz=.55;}
       else if(mode==='street'){orbitRadius=29;orbitElevation=.26;orbitAz=.56;target.set(16,.75,-10);}
@@ -464,21 +718,28 @@
     if(value)refreshSize();
   }
   view3d.addEventListener('click',()=>show3d(true));
-  view2d.addEventListener('click',()=>show3d(false));
+  view2d.addEventListener('click',()=>{closeRecording();show3d(false);});
+  document.getElementById('view-garden').addEventListener('click',closeRecording);
+  document.getElementById('play').addEventListener('click',closeRecording);
   modelSelect.addEventListener('change',()=>{
-    updateProfileLink();makeRobot(modelSelect.value);syncReplay();
+    closeRecording();updateProfileLink();makeRobot(modelSelect.value);syncReplay();
   });
   // The map and its selected world are always supplied by the Python planner
   // through /api/map?world=...; never rebuild a different visual theme on stale data.
   window.addEventListener('cdr:world-map',event=>{
+    closeRecording();physicsStatus.textContent='';
     constructEnvironment(event.detail.map);
     lastRun=null;playbackTime=0;lastPathRun=null;
     pathGroup.clear();syncReplay({detail:{time:0}});
   });
-  window.addEventListener('cdr:replay',syncReplay);
+  window.addEventListener('cdr:replay',event=>{closeRecording();syncReplay(event);});
   window.addEventListener('cdr:frame',syncReplay);
   window.addEventListener('resize',refreshSize);
   window.CDR3D=Object.freeze({THREE:T,scene,environment,renderer,getRobot:()=>robot,getPreview:()=>previewRobot,getCamera:()=>camera,getModel:()=>modelSelect.value,getWorld:()=>worldSelect.value});
   updateProfileLink();finish3d();requestAnimationFrame(render);
+  if(competition){
+    document.querySelector('[data-camera="orbit"]').classList.remove('active');
+    document.querySelector('[data-camera="cinematic"]').classList.add('active');
+  }
   show3d(true);
 })();

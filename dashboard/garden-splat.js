@@ -62,5 +62,5 @@
  });
  const view=new URLSearchParams(location.search).get('view');
  if(view==='map')view2d.click();
- else if(view!=='campus')showGarden();
+ else if(view!=='campus'&&view!=='competition')showGarden();
 })();

@@ -10,6 +10,7 @@
   const world=API.environment, scene=API.scene;
   const mat=(color,props={})=>new T.MeshStandardMaterial({color,roughness:.83,metalness:.07,...props});
   const materials={
+    shelf:mat(0x343942,{metalness:.54}),stripe:mat(0xf0b63a),
     wood:mat(0x98765b), metal:mat(0x586e78,{metalness:.38}),
     foliage:mat(0x4c8e6e),leaf:mat(0x71ad7e),
     roof:mat(0x9aabb0),glass:mat(0x89c0ce,{metalness:.25,roughness:.27}),
@@ -82,9 +83,10 @@
         }
       }else if(f.kind==='shelf'){
         for(const x of [x0+.05,x1-.05])for(const y of [y0+.05,y1-.05])
-          add('metal',x,1.06,-y,.08,2.12,.08);
+          add('shelf',x,1.06,-y,.08,2.12,.08);
         for(const h of [.30,1.10,1.95])
-          add('wood',cx,h,z,w,.08,d);
+          add('shelf',cx,h,z,w,.08,d);
+        for(const y of [y0+.037,y1-.037])add('stripe',cx,.28,-y,w,.045,.07);
         for(let i=0;i<3;i++)add('ochre',x0+.26+i*(w-.52)/3,.66,z,.23,.43,d*.55);
       }else if(f.kind==='cargo'){
         add('ochre',cx,.40,z,w,.8,d);
@@ -94,6 +96,7 @@
     }
     const materialFor={trunk:materials.wood,leaves:materials.foliage,
       wood:materials.wood,metal:materials.metal,glass:materials.glass,
+      shelf:materials.shelf,stripe:materials.stripe,
       glow:materials.glow,ochre:materials.ochre};
     for(const [kind,objects] of Object.entries(group)){
       batch(kind==='trunk'?'cyl':kind==='leaves'?'canopy':'box',materialFor[kind],objects);

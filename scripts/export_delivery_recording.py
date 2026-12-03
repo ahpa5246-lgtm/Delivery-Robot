@@ -104,14 +104,9 @@ def export_recording(output: Path, *, seed: int = 0, scenario: str = 'clear') ->
         def emit(topic, ns, data, seq=0):
             writer.add_message(channel_id=channels[topic], log_time=ns, publish_time=ns, sequence=seq, data=data)
         poses = []
-        yaw = 0.0
         for index, frame in enumerate(frames):
             ns = round(frame['time_s'] * 1e9)
-            if index + 1 < len(frames):
-                next_frame = frames[index + 1]
-                dx, dy = next_frame['x_m']-frame['x_m'], next_frame['y_m']-frame['y_m']
-                if math.hypot(dx, dy) > 1e-9:
-                    yaw = math.atan2(dy, dx)
+            yaw = frame['yaw_rad']
             # Repeat immutable model context so newly opened panels receive it during replay.
             emit('/robot_description', ns, string(urdf), index)
             h = header(index, ns)
@@ -120,7 +115,7 @@ def export_recording(output: Path, *, seed: int = 0, scenario: str = 'clear') ->
             # Covariances are unknown, represented by zero per ROS conventions;
             # no calibrated uncertainty or physical sensor accuracy is claimed.
             odom = h + string('base_link') + p + struct.pack('<36d', *([0.0]*36))
-            odom += struct.pack('<6d', frame['speed_mps'], 0, 0, 0, 0, 0) + struct.pack('<36d', *([0.0]*36))
+            odom += struct.pack('<6d', frame['speed_mps'], 0, 0, 0, 0, frame['yaw_rate_radps']) + struct.pack('<36d', *([0.0]*36))
             emit('/odom', ns, odom, index)
             poses.append(h + p)
             emit('/cdr01/path', ns, h + struct.pack('<I', len(poses)) + b''.join(poses), index)

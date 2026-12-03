@@ -142,6 +142,28 @@ class CampusPlannerTests(unittest.TestCase):
         self.assertEqual([e["time_s"] for e in run["events"]],
                          sorted(e["time_s"] for e in run["events"]))
 
+    def test_differential_motion_respects_braking_turn_limits_and_handover_interlock(self):
+        for theme in ("campus", "warehouse"):
+            for scenario in ("clear", "estop", "construction"):
+                with self.subTest(theme=theme, scenario=scenario):
+                    result = replay(ReplayOptions(scenario=scenario, seed=7), Campus(theme=theme))
+                    frames = result["frames"]
+                    self.assertTrue(any(abs(frame["yaw_rate_radps"]) > .1 for frame in frames))
+                    for before, after in zip(frames, frames[1:]):
+                        dt = after["time_s"] - before["time_s"]
+                        self.assertGreater(dt, 0)
+                        self.assertLessEqual(abs(after["speed_mps"]-before["speed_mps"]), .3*dt+2e-6)
+                        self.assertLessEqual(abs(after["yaw_rate_radps"]-before["yaw_rate_radps"]), dt+2e-6)
+                        self.assertLessEqual(abs(after["yaw_rate_radps"]), .800001)
+                        if before["phase"] == "HANDOVER_OPEN":
+                            self.assertEqual(after["speed_mps"], 0)
+                            self.assertEqual(after["x_m"], before["x_m"])
+                            self.assertEqual(after["y_m"], before["y_m"])
+                    if scenario == "estop":
+                        braking = next(e for e in result["events"] if e["state"] == "BRAKING")
+                        self.assertGreater(result["duration_sim_s"], braking["time_s"])
+                        self.assertEqual(frames[-1]["speed_mps"], 0)
+
     def test_invalid_options(self):
         for args in ({"scenario": "unknown"}, {"speed_mps": -1},
                      {"initial_soc": 1.5}, {"seed": -1},

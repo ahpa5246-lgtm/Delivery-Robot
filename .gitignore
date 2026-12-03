@@ -41,3 +41,6 @@ simulation/warehouse_delivery.sdf
 # This is upstream source, not the legacy simulator's generated log directory.
 !vendor/lichtblick/packages/log/
 !vendor/lichtblick/packages/log/**
+
+# Locally recorded competition experiment data
+experiments/competition_gazebo/
