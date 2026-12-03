@@ -44,3 +44,5 @@
 .competition-recording{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px;color:#acc0cc;font-size:12px}
 .competition-recording button{border:1px solid #376475;border-radius:7px;background:#14252e;color:#d7f8ff;padding:7px 11px}
 .competition-recording input{accent-color:#7ae5f5;min-width:100px}
+
+.telemetry-studio-link{color:#e6d8ff;border:1px solid #8a69d6;border-radius:8px;padding:10px 14px;text-decoration:none;font-weight:700;margin-right:12px}
