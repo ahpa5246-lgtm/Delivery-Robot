@@ -124,7 +124,7 @@
           <span id="physics-recording-status" role="status"></span>
         </div>
         <div class="playback">
-          <button id="play" title="Pause or resume replay" aria-label="Pause or resume replay">Ⅱ</button><span class="time" id="elapsed">00:00</span><input id="timeline" aria-label="Replay position" type="range" min="0" max="100" value="0"><span class="time muted" id="total">00:00</span><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="12">12×</option><option value="30">30×</option></select>
+          <button id="play" title="Pause or resume replay" aria-label="Pause or resume replay">Ⅱ</button><span class="time" id="elapsed">00:00</span><input id="timeline" aria-label="Replay position" type="range" min="0" max="100" step="0.01" value="0"><span class="time muted" id="total">00:00</span><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="12">12×</option><option value="30">30×</option></select>
         </div>
         <div class="notice"><span class="notice-symbol">ⓘ</span><span>The 3D robot is animated from a <strong>deterministic 2D trajectory</strong> (not Gazebo contact physics). Only the separately labeled Gazebo archive contains Gazebo odometry. Robot variants are visual demonstrations, not tested configurations.</span></div>
         <section class="trace-panel" id="telemetry-section" aria-label="Two-dimensional model telemetry traces">

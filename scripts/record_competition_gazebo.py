@@ -162,6 +162,7 @@ def record(theme: str, directory: Path) -> dict:
     with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as stream:
         json.dump(result, stream, allow_nan=False, separators=(",", ":"))
         temporary = Path(stream.name)
+    temporary.chmod(0o644)
     temporary.replace(directory/"latest_run.json")
     return result
 

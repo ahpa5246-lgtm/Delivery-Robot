@@ -27,7 +27,7 @@ jobs:
           python3 scripts/generate_campus_gazebo.py
           python3 -m unittest discover -s tests -p 'test_gazebo_geometry.py' -v
           mkdir -p experiments/gazebo_smoke
-      - name: Install ROS Jazzy Gazebo integration in ephemeral container and run headless
+      - name: Run headless Gazebo startup, watchdog, and delivery experiments
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/work" ros:jazzy-ros-base bash -e -o pipefail -c '
             apt-get update
@@ -73,14 +73,10 @@ jobs:
             kill $watchdog_pid 2>/dev/null || true
             kill $bridge_pid 2>/dev/null || true
             echo "PASS: ROS2 watchdog relays motion and auto-stops Gazebo on command timeout" >> /work/experiments/gazebo_smoke/outcome.txt
-          '
-      - name: Record world pose and wheel odometry in both delivery environments
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/work" ros:jazzy-ros-base bash -e -o pipefail -c '
-            apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ros-jazzy-ros-gz
-            source /opt/ros/jazzy/setup.bash
+            kill $server_pid 2>/dev/null || true
+            wait $server_pid 2>/dev/null || true
             cd /work
+            export GZ_PARTITION=cdr_competition_ci
             python3 scripts/record_competition_gazebo.py warehouse
             python3 scripts/record_competition_gazebo.py campus
           '

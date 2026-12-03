@@ -270,27 +270,70 @@
     }
   }
 
+  const rackSteel=mat(0x292e37,{metalness:.45,roughness:.43});
+  const cardboard=[mat(0xb48654),mat(0x94714c),mat(0xd1ab79)];
+  const freight=mat(0x6d777c,{metalness:.18,roughness:.62});
+  const parcelTape=mat(0xe4cdab);
+  const rackUnit=new T.BoxGeometry(1,1,1);
+  function rackFace(parent,length,depth) {
+    const parts=new Map();
+    function part(width,height,length,material,x,y,z){
+      if(!parts.has(material))parts.set(material,[]);
+      parts.get(material).push([width,height,length,x,y,z]);
+    }
+    const bays=Math.max(1,Math.floor(length/.94)), pitch=length/bays;
+    for(let i=0;i<=bays;i++){
+      const x=i*pitch-length/2;
+      part(.055,2.70,.066,panelSteel,x,1.35,0);
+      part(.065,.17,.086,yellow,x,.09,-.008,false);
+    }
+    const shelves=[.23,.84,1.49,2.16];
+    for(const [level,y] of shelves.entries()){
+      part(length,.085,depth,rackSteel,0,y,depth/2,false);
+      part(length,.035,.035,panelSteel,0,y+.023,.012,false);
+      for(let i=0;i<bays;i++){
+        if((i+level*3)%7===1)continue;
+        const x=(i+.5)*pitch-length/2;
+        const height=.21+((i+2*level)%4)*.056;
+        const width=pitch*(.52+((i+level)%3)*.10);
+        const z=depth*.51;
+        const carton=(i+level)%4===2?freight:cardboard[(i+level)%3];
+        part(width,height,depth*.72,carton,x,y+.044+height/2,z);
+        if(carton!==freight){
+          part(.045,.005,depth*.72,parcelTape,x,y+.046+height,z,false);
+          part(.118,.042,.007,parcelTape,x-width*.23,y+.13,z-depth*.36,false);
+        }
+      }
+    }
+    const transform=new T.Matrix4();
+    for(const [material,items] of parts){
+      const mesh=new T.InstancedMesh(rackUnit,material,items.length);
+      items.forEach(([w,h,d,x,y,z],index)=>{
+        transform.makeScale(w,h,d);transform.setPosition(x,y,z);
+        mesh.setMatrixAt(index,transform);
+      });
+      mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);
+    }
+  }
   function warehouseBlock([x0,y0,x1,y1],i) {
     const w=x1-x0,d=y1-y0,x=(x0+x1)/2,z=-(y0+y1)/2;
-    cube(environment,w,i===3?.8:2.8,d,steel,x,i===3?.4:1.4,z);
-    const panelHeight=i===3?.7:2.67;
-    for(let column=x0+.28;column<x1;column+=.55){
-      for(const side of [-y0+.019,-y1-.019]){
-        cube(environment,.037,panelHeight,.037,panelSteel,column,panelHeight/2,side,false);
-      }
+    if(i===3){
+      cube(environment,w,.8,d,steel,x,.4,z);
+      cube(environment,w*.97,.045,d*.97,yellow,x,.77,z,false);
+      return;
     }
-    for(let row=y0+.28;row<y1;row+=.55){
-      for(const side of [x0-.019,x1+.019]){
-        cube(environment,.037,panelHeight,.037,panelSteel,side,panelHeight/2,-row,false);
-      }
+    const depth=.41;
+    // Keep the rack faces inside the registered collision envelope.
+    cube(environment,w-depth*2,2.76,d-depth*2,steel,x,1.38,z);
+    for(const [fx,fz,angle,length] of [
+      [x,-y1,0,w-.14],[x,-y0,Math.PI,w-.14],
+      [x0,z,Math.PI/2,d-.14],[x1,z,-Math.PI/2,d-.14]
+    ]){
+      const face=new T.Group();
+      face.position.set(fx,0,fz);face.rotation.y=angle;environment.add(face);
+      rackFace(face,length,depth);
     }
-    for(const side of [-y0+.025,-y1-.025]){
-      cube(environment,w*.99,.049,.043,yellow,x,.18,side,false);
-    }
-    for(const side of [x0-.025,x1+.025]){
-      cube(environment,.043,.049,d*.99,yellow,side,.18,z,false);
-    }
-    if(i!==3)signText(environment,['LOADING A','STAGING B','SORTING C'][i],x,2.81,z,2.4);
+    signText(environment,['LOADING A','STAGING B','SORTING C'][i],x,2.80,z,2.4);
   }
 
   function constructEnvironment(data){
