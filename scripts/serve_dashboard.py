@@ -55,6 +55,8 @@ def competition_recording(theme: str) -> tuple[int, str, bytes]:
         return 400, media, b'{"error":"Invalid Gazebo recording world"}'
     path = REPO_ROOT / "experiments" / "competition_gazebo" / theme / "latest_run.json"
     if not path.is_file():
+        path = REPO_ROOT / "experiments" / "gazebo_competition_reference" / (theme + ".json")
+    if not path.is_file():
         return 404, media, b'{"error":"No Gazebo recording available for this world"}'
     try:
         if path.stat().st_size > 2 * 1024 * 1024:

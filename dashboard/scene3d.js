@@ -590,6 +590,7 @@
       physicsTimeline.max=run.duration_sim_s;physicsTimeline.value=0;physicsTimeline.hidden=false;
       physicsButton.textContent='Return to modeled mission';
       physicsStatus.textContent=`World-pose travel ${run.metrics.world_pose_travel_m} m · odometry RMSE ${run.metrics.position_odometry_rmse_m} m`;
+      if(run.actions_run_id)physicsStatus.textContent+=` · GitHub run ${run.actions_run_id}`;
       status.textContent='RECORDED GAZEBO HARMONIC · WORLD POSE';
       window.dispatchEvent(new Event('cdr:physics-replay'));
     }catch(error){

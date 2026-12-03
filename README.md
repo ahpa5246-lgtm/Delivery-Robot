@@ -9,15 +9,18 @@ failure scenario. The same differential-drive robot executes acceleration-limite
 straight legs and in-place turns, visibly stops for authorized parcel handover,
 and returns to the depot. The battery figure is still a model estimate.
 
-With Gazebo Harmonic installed, record the separate 3D driving experiment:
+Select **Replay Gazebo recording** to play the bundled, archived simulator
+experiment for the selected scene. The [Gazebo run and raw data](https://github.com/ahpa5246-lgtm/Delivery-Robot/actions/runs/47221025032)
+contain the full-rate pose and wheel-odometry logs. The browser records contain
+a subset of actual poses. Fresh local recordings take precedence.
+With Gazebo Harmonic installed, repeat the 3D driving experiment:
 
 ```bash
 python3 scripts/record_competition_gazebo.py warehouse
 python3 scripts/record_competition_gazebo.py campus
 ```
 
-Select **Replay Gazebo recording** for the selected world. The captured
-position is the simulator's world pose, independently compared with wheel
+The captured position is the simulator's world pose, independently compared with wheel
 odometry. The experiment uses scripted speed commands on level ground and
 checks straight travel, turning, clearance to mapped fixtures, and actual
 motion after stopping. It does not run the campus mission planner or handover
