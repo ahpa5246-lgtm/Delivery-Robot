@@ -20,7 +20,8 @@
  function makeHeadings(frames){
    const arr=[];let last=0;
    for(let i=0;i<frames.length;i++){
-     if(i>0) {
+     if(Number.isFinite(frames[i].yaw_rad))last=((frames[i].yaw_rad*180/Math.PI)+360)%360;
+     else if(i>0) {
        const dx=frames[i].x_m-frames[i-1].x_m;
        const dy=frames[i].y_m-frames[i-1].y_m;
        if(Math.hypot(dx,dy)>.002)last=((Math.atan2(dy,dx)*180/Math.PI)+360)%360;

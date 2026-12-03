@@ -113,6 +113,15 @@ try {
     await page.waitForFunction(()=>window.CDR3D.scene.getObjectByName('ROBOT_INFLATED_OCCUPANCY')?.visible===true);
     await page.locator('#debug-occupancy').uncheck();
     await page.locator('#debug-collision').uncheck();
+    await page.waitForFunction(() => {
+      const robot=window.CDR3D?.getRobot();
+      return robot?.getObjectByName('drive-left') && robot.getObjectByName('competition-hatch');
+    });
+    await page.locator('[data-camera=cinematic]').click();
+    await page.waitForFunction(() => document.querySelector('#stage-viewport')?.classList.contains('competition-camera'));
+    assert.equal(await page.locator('#competition-readout').isVisible(),true);
+    await page.locator('[data-camera=orbit]').click();
+    await page.locator('#robot-profile').selectOption('rbot');
     await page.waitForFunction(() => (
       document.querySelector('#mesh-provenance')?.textContent.includes('ORIGINAL CAD')
     ), { timeout: 30000 });
@@ -123,6 +132,7 @@ try {
       return original?.visible===false && robot.children.some(m =>
         m.isMesh && m.geometry?.getAttribute('position')?.count > 45000);
     }, {timeout: 30000});
+    await page.locator('#robot-profile').selectOption('cdr');
     assert.equal(await page.locator('#mesh-provenance').count(),1);
     await page.waitForFunction(() => (
       !!window.CDR3D?.environment?.getObjectByName('licensed-office')

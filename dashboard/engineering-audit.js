@@ -47,7 +47,7 @@
         if(Math.hypot(dx,dy)>.007)theta=direction(a,b);
         if(dt>0 && b.distance_m-a.distance_m>.005)total+=dt;
       }
-      heading.push(theta);movingTime.push(total);
+      heading.push(Number.isFinite(frames[i].yaw_rad)?frames[i].yaw_rad:theta);movingTime.push(total);
     }
   }
   function phaseTimeline(){
@@ -87,7 +87,8 @@
     const dt=index>0?Math.max(0,f.time_s-p.time_s):0;
     const accel=dt>1e-6?(f.speed_mps-p.speed_mps)/dt:null;
     const theta=heading[index],theta0=heading[Math.max(0,index-1)];
-    const omega=dt>1e-6&&theta!==null&&theta0!==null?
+    const omega=Number.isFinite(f.yaw_rate_radps)?f.yaw_rate_radps*180/Math.PI:
+      dt>1e-6&&theta!==null&&theta0!==null?
       angleDifference(theta,theta0)*180/Math.PI/dt:null;
     const power=dt>1e-6?Math.max(0,(f.energy_estimated_wh-p.energy_estimated_wh)*3600/dt):null;
     const returning=['RETURNING','DOCKED'].includes(f.phase);
